@@ -807,6 +807,30 @@ var LS_KEY = "pgymplan_v5";
 var SETTINGS_KEY = "pgymplan_settings";
 function loadData(){ try{ return JSON.parse(localStorage.getItem(LS_KEY))||{}; }catch(e){ return {}; } }
 function saveData(d){ localStorage.setItem(LS_KEY, JSON.stringify(d)); }
+// History lists must stay in date order with one entry per date: suggestions and
+// placeholders treat the last entries as the most recent sessions.
+function _histTime(e){ var t = e && e.date ? new Date(e.date).getTime() : NaN; return isNaN(t) ? -Infinity : t; }
+function upsertHistoryEntry(list, entry){
+  for(var i = list.length - 1; i >= 0; i--){ if(list[i].date === entry.date) list.splice(i, 1); }
+  var t = _histTime(entry), idx = list.length;
+  while(idx > 0 && _histTime(list[idx-1]) > t) idx--;
+  list.splice(idx, 0, entry);
+}
+// Repairs lists saved out of order before upsertHistoryEntry existed. For duplicate
+// dates the later-added entry wins (it's the most recent save).
+function normalizeHistoryOrder(){
+  var data = loadData();
+  if(!data.history) return;
+  var changed = false;
+  Object.keys(data.history).forEach(function(exId){
+    var list = data.history[exId], fixed = [];
+    list.forEach(function(e){ upsertHistoryEntry(fixed, e); });
+    if(fixed.length !== list.length || fixed.some(function(e, i){ return e !== list[i]; })){
+      data.history[exId] = fixed; changed = true;
+    }
+  });
+  if(changed) saveData(data);
+}
 function loadSettings(){ try{ return JSON.parse(localStorage.getItem(SETTINGS_KEY))||{}; }catch(e){ return {}; } }
 function saveSettings(s){ localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); }
 
@@ -1030,6 +1054,21 @@ function showToast(msg, color){
   t.style.background = color || "var(--green)";
   t.classList.add("show");
   _toastTimer = setTimeout(function(){ t.classList.remove("show"); }, 2500);
+}
+
+// Classifies a Workouts-sheet "day" label. Gym sessions are logged under the panel titles
+// ("MONDAY — PUSH", ...), or "Gym" / "DAY n - ..." from before the current plan; anything
+// else (Hike, YOGA, Snowboarding...) came from the Activity log.
+var _WORKOUT_NAMES = { d1:'Push', d2:'Pull', d3:'Legs + Glutes', d4:'Upper', d5:'Arms' };
+function workoutKind(dayLabel){
+  var label = String(dayLabel || '').trim();
+  for(var i = 0; i < DAYS.length; i++){
+    if(_WORKOUT_NAMES[DAYS[i].id] && DAYS[i].title === label) return { gym:true, label:_WORKOUT_NAMES[DAYS[i].id] };
+  }
+  var legacy = label.match(/^DAY (\d)/i);
+  if(legacy && _WORKOUT_NAMES['d' + legacy[1]]) return { gym:true, label:_WORKOUT_NAMES['d' + legacy[1]] };
+  if(label.toLowerCase() === 'gym') return { gym:true, label:'Gym (pre-plan)' };
+  return { gym:false, label:'Activity' };
 }
 
 // ── Date format ──────────────────────────────────────────────
@@ -2310,7 +2349,7 @@ async function backfillFromSheets(panelId, targetDate){
       s5:dateRow.set5||"", exercise:dateRow.exercise||""
     };
     if(!data.history[ex.id]) data.history[ex.id] = [];
-    data.history[ex.id].push(entry);
+    upsertHistoryEntry(data.history[ex.id], entry);
     dataChanged = true;
     // Don't touch the DOM while the user has an input focused — inserting elements and
     // overwriting weight-input values mid-keystroke is what causes the scroll bounce /
@@ -2764,11 +2803,7 @@ async function saveWeight(exId, dayId, displayExId, movementName){
   var _subName = (_subEl && _subEl.checked) ? getSubName(findExercise(displayExId)) : null;
   var _newEntry = {date:dateStr, dayLabel:dayTitle, movement:displayExId, movementName:movementName||displayExId, s1:s1, s2:s2, s3:s3, s4:s4, s5:s5};
   if(_subName){ _newEntry.sub = true; _newEntry.exercise = _subName; }
-  data.history[exId].push(_newEntry);
-  var hist = data.history[exId];
-  if(hist.length >= 2 && hist[hist.length-2].date === dateStr){
-    hist.splice(hist.length-2, 1);
-  }
+  upsertHistoryEntry(data.history[exId], _newEntry);
   // Saving sets means this exercise is done — mark it so navigation shows it complete
   if(!data.checks) data.checks = {};
   data.checks[exId] = true;
@@ -3162,7 +3197,7 @@ function buildHeatmap(rows, period){
   _heatmapRows.forEach(function(r){
     if(!r.date) return;
     var key = new Date(r.date).toDateString();
-    if(r.day && r.day.indexOf("DAY") === 0) gymDates[key] = true;
+    if(workoutKind(r.day).gym) gymDates[key] = true;
     else actDates[key] = true;
   });
   grid.innerHTML = "";
@@ -3242,18 +3277,10 @@ var _dayTypeChart = null;
 function buildDayTypeDistribution(rows){
   var canvas = document.getElementById("dayTypeChart");
   if(!canvas) return;
-  var dayLabelMap = {
-    "DAY 1": "Push (Chest/Shoulders/Triceps)",
-    "DAY 2": "Pull (Back/Biceps)",
-    "DAY 3": "Legs + Glutes",
-    "DAY 4": "Upper + Conditioning",
-    "DAY 5": "Arms + Shoulders"
-  };
   var counts = {};
   rows.forEach(function(r){
     if(!r.day) return;
-    var rawKey = r.day.split(" - ")[0].trim();
-    var displayKey = dayLabelMap[rawKey] || rawKey;
+    var displayKey = workoutKind(r.day).label;
     counts[displayKey] = (counts[displayKey]||0) + 1;
   });
   var keys = Object.keys(counts);
@@ -3273,7 +3300,7 @@ function buildAvgDurByDay(rows){
   var totals = {}, cnts = {};
   rows.forEach(function(r){
     if(!r.day || !r.duration || isNaN(parseFloat(r.duration))) return;
-    var key = r.day.split(" - ")[0].trim();
+    var key = workoutKind(r.day).label;
     totals[key] = (totals[key]||0) + parseFloat(r.duration);
     cnts[key] = (cnts[key]||0) + 1;
   });
@@ -3434,6 +3461,12 @@ async function loadStats(){
     var resp = await fetch(SHEETS_URL + "?type=stats_workouts");
     var json = await resp.json();
     var rows = (json && json.rows) ? json.rows : [];
+    // Sheet order isn't date order (backfilled rows land at the bottom); the charts and
+    // "last N sessions" views below assume chronological rows. Undated rows go first.
+    rows.sort(function(a, b){
+      var ta = new Date(a.date).getTime(), tb = new Date(b.date).getTime();
+      return (isNaN(ta) ? -Infinity : ta) - (isNaN(tb) ? -Infinity : tb);
+    });
 
     // ── Weekly summary ──────────────────────────────────────
     var weekRows = rows.filter(function(r){ return isThisWeek(r.date); });
@@ -4123,6 +4156,7 @@ function setHeatmapPeriod(period, btn){
 // ── Init ─────────────────────────────────────────────────────
 buildNav();
 buildPanels();
+normalizeHistoryOrder();
 clearStaleChecks();
 renderAll();
 updateDayTabColors();

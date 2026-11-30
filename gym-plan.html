@@ -625,7 +625,7 @@ var EXERCISES = {
         supersetWith:"Dead Bug \xb7 10 ea side",
         tip:"Working weight: 30 lbs each.",
         form:"Press in a slight forward arc. Stop just before lockout to keep tension." },
-      { id:"d1_cable_lateral", name:"Cable Lateral Raise", type:"isolation", fixedSets:"3 × 12-15",
+      { id:"d1_cable_lateral", name:"Cable Lateral Raise", type:"isolation", stackStep:10/3, fixedSets:"3 × 12-15",
         supersetWith:"Plank Shoulder Taps \xb7 40 sec",
         tip:"Working weight: 13 lbs.",
         form:"Stand sideways to cable. Lead with elbow, not wrist. No shrugging at the top." },
@@ -781,7 +781,7 @@ var EXERCISES = {
         supersetWith:"Cable Curl",
         tip:"Working weight: 50-60 lbs. Pairs with skull crushers to fully cover the long head.",
         form:"Face away from cable, rope at top. Keep elbows close to head. Full stretch down, squeeze up." },
-      { id:"d5_rear_delt_fly", name:"Rear Delt Cable Fly", type:"isolation", fixedSets:"3 × 12–15",
+      { id:"d5_rear_delt_fly", name:"Rear Delt Cable Fly", type:"isolation", stackStep:10/3, fixedSets:"3 × 12–15",
         tip:"Working weight: 7 lbs per side.",
         form:"Set cables low or mid height, one in each hand crossed over. Pull back and out in a wide arc, squeeze rear delts at peak." },
       { id:"d5_reverse_curl", legacyName:"Reverse Curl (EZ bar or cable)", name:"Reverse Curl", type:"isolation",
@@ -1476,7 +1476,9 @@ function buildRecoveryHTML(){
 // ── Weight suggestion from history (phase-aware) ──────────────
 // Uses Epley 1RM estimate when crossing a phase boundary so the
 // suggested weight is calibrated to the new rep range, not the old one.
-function computeWeightSuggestion(history, phase, exType, isDumbbell, switchesToBarbell){
+// stackStep: cable stacks that go 10, 13, 17, 20, 23... (10 lb per 3 plates) — overrides the
+// 5/10 lb rounding; results are snapped to the stack and shown as whole numbers.
+function computeWeightSuggestion(history, phase, exType, isDumbbell, switchesToBarbell, stackStep){
   if(!history || history.length === 0) return null;
 
   // ── Fix: exclude deload sessions from non-deload baselines ──
@@ -1506,7 +1508,7 @@ function computeWeightSuggestion(history, phase, exType, isDumbbell, switchesToB
   var avgMax = maxWeights.reduce(function(a,b){ return a+b; },0) / maxWeights.length;
 
   // Dumbbells: 5 lb increments. Everything else (EZ bar, barbell, cable, machine): 10 lb.
-  var roundTo = isDumbbell ? 5 : 10;
+  var roundTo = stackStep || (isDumbbell ? 5 : 10);
 
   var suggested, pct, oneRM, dbDoubled = false, fromBarbell = false;
 
@@ -1674,6 +1676,7 @@ function computeWeightSuggestion(history, phase, exType, isDumbbell, switchesToB
     }
   }
 
+  if(stackStep) suggested = Math.round(suggested);
   return { weight:suggested, lastMax:lastMax, trending:trending, sessions:maxWeights.length, oneRM:oneRM, pct:pct, avgMax:Math.round(avgMax), dbDoubled:dbDoubled, fromBarbell:fromBarbell, floored:_wasFloored, prevAccumPeak:_prevAccumPeak };
 }
 
@@ -1989,11 +1992,11 @@ function buildCard(container, ex, dayId, data, phase){
       });
       if(_phFiltered.length > 0) _suggHistory = _phFiltered;
     }
-    var suggestion = computeWeightSuggestion(_suggHistory, suggPhase, ex.type, ex.isDumbbell, ex.switchesToBarbell);
+    var suggestion = computeWeightSuggestion(_suggHistory, suggPhase, ex.type, ex.isDumbbell, ex.switchesToBarbell, ex.stackStep);
     // If movement filter returned empty (e.g. first incline session after reset) but the slot
     // has other-movement history, use that as a weight-range reference for the suggestion.
     if(!suggestion && _lastEntryHistory !== history && history.length){
-      suggestion = computeWeightSuggestion(history, suggPhase, ex.type, ex.isDumbbell, ex.switchesToBarbell);
+      suggestion = computeWeightSuggestion(history, suggPhase, ex.type, ex.isDumbbell, ex.switchesToBarbell, ex.stackStep);
     }
     if(suggestion){
       var sugP = document.createElement("p");

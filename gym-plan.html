@@ -519,6 +519,22 @@ function getExerciseName(ex, phase, weekInPhase){
   if(ex.nameByPhase) return ex.nameByPhase[phase] || ex.nameByPhase.accumulation || ex.name;
   return ex.name;
 }
+// Dumbbell substitution on a barbell day (e.g. back tweak → DB RDL during intensification).
+// Logged under the exercise's dumbbell name so Sheets records what was actually done, and
+// excluded from suggestion/placeholder history: suggestions classify entries by date, so a
+// per-hand DB weight on an intensification date would be read as a barbell total.
+function getSubName(ex){
+  return (ex && ex.switchesToBarbell && ex.nameByPhase) ? ex.nameByPhase.accumulation : null;
+}
+function isSubEntry(ex, e){
+  if(!e || !getSubName(ex)) return false;
+  if(e.sub) return true;
+  if(!e.exercise || e.exercise !== getSubName(ex) || !e.date) return false;
+  var d = new Date(e.date); if(isNaN(d.getTime())) return false;
+  var s = getProgramState(d);
+  // displayPhase: back-off weeks shown as accumulation (WEEK_PHASE_OVERRIDES) legitimately use DBs
+  return (s.displayPhase || s.phase) === 'intensification';
+}
 function getExerciseTip(ex, phase, weekInPhase){
   if(phase === 'intensification' && ex.tipByIntensificationWeek && weekInPhase !== undefined){
     var _twip = weekInPhase;
@@ -1702,7 +1718,7 @@ function buildCard(container, ex, dayId, data, phase){
   if(_displayPhase === 'intensification' && weekInPhase === 1 &&
      (ex.id === 'd1_incline_db_press' || ex.id === 'd4_db_bench')){
     var _w1MovementKey = getExerciseName(ex, _displayPhase, weekInPhase);
-    var _w1OwnRaw = (data.history && data.history[ex.id]) || [];
+    var _w1OwnRaw = ((data.history && data.history[ex.id]) || []).filter(function(e){ return !isSubEntry(ex, e); });
     var _w1Matched = _w1OwnRaw.filter(function(e){
       if(!e.date) return false;
       var _d = new Date(e.date); if(isNaN(_d.getTime())) return false;
@@ -1721,6 +1737,11 @@ function buildCard(container, ex, dayId, data, phase){
     if(weekInPhase === 1) histAccumulationOnly = true;
   }
   var history = _week1OwnMovementMatch || (data.history && data.history[histId]) || [];
+  // Unfiltered — still used to find the entry for the date being viewed, so a sub day
+  // shows as done with its dumbbell sets.
+  var _ownRawHistory = (data.history && data.history[ex.id]) || [];
+  var _histOwner = findExercise(histId) || ex;
+  history = history.filter(function(e){ return !isSubEntry(_histOwner, e); });
   if(histAccumulationOnly){
     history = history.filter(function(e){
       if(!e.date) return false;
@@ -1805,6 +1826,10 @@ function buildCard(container, ex, dayId, data, phase){
   if(panelDateStr){
     for(var hi = history.length - 1; hi >= 0; hi--){
       if(history[hi].date === panelDateStr){ viewedEntry = history[hi]; break; }
+    }
+    // Sub entries are filtered out of `history` above; still show them for their own date.
+    for(var _rhi = _ownRawHistory.length - 1; !viewedEntry && _rhi >= 0; _rhi--){
+      if(_ownRawHistory[_rhi].date === panelDateStr) viewedEntry = _ownRawHistory[_rhi];
     }
   }
   if(viewedEntry) isDone = true;
@@ -1953,7 +1978,9 @@ function buildCard(container, ex, dayId, data, phase){
     // Deload: suggest from the full history, not _lastEntryHistory — for switchesToBarbell
     // lifts that's filtered to same-phase (i.e. past deload) entries for the placeholder,
     // which would make the suggestion 65% of a previous deload.
-    var _suggHistory = (_displayPhase === 'deload') ? history : _lastEntryHistory;
+    // Same for switchesToBarbell lifts in accumulation: the phase-matched list is only past
+    // DB sessions, so the suggestion would ignore the barbell intensification work just done.
+    var _suggHistory = (_displayPhase === 'deload' || (ex.switchesToBarbell && _displayPhase !== 'intensification')) ? history : _lastEntryHistory;
     if(_displayPhase !== phase){
       var _phFiltered = history.filter(function(e){
         if(!e.date) return false;
@@ -2051,12 +2078,24 @@ function buildCard(container, ex, dayId, data, phase){
 
   if(!ex.noWeight){
     // When no previous session exists, use the suggestion weight as a starting reference
-    var _phFallback = (!displayEntry && suggestion && suggestion.weight) ? String(suggestion.weight) : "-";
-    var ph1 = displayEntry && displayEntry.s1 ? displayEntry.s1 : _phFallback;
-    var ph2 = displayEntry && displayEntry.s2 ? displayEntry.s2 : _phFallback;
-    var ph3 = displayEntry && displayEntry.s3 ? displayEntry.s3 : _phFallback;
-    var ph4 = displayEntry && displayEntry.s4 ? displayEntry.s4 : _phFallback;
-    var ph5 = displayEntry && displayEntry.s5 ? displayEntry.s5 : _phFallback;
+    // First session of a new phase (latest logged session is from a different phase, e.g.
+    // deload → accumulation): last-session weights are the wrong load, so the placeholders
+    // show the recalculated suggestion instead.
+    var _phEntry = displayEntry;
+    if(!viewedEntry && displayEntry && suggestion && suggestion.weight && history.length){
+      var _latestH = history[history.length-1];
+      var _latestD = _latestH.date ? new Date(_latestH.date) : null;
+      if(_latestD && !isNaN(_latestD.getTime())){
+        var _latestS = getProgramState(_latestD);
+        if((_latestS.displayPhase || _latestS.phase) !== _displayPhase) _phEntry = null;
+      }
+    }
+    var _phFallback = (!_phEntry && suggestion && suggestion.weight) ? String(suggestion.weight) : "-";
+    var ph1 = _phEntry && _phEntry.s1 ? _phEntry.s1 : _phFallback;
+    var ph2 = _phEntry && _phEntry.s2 ? _phEntry.s2 : _phFallback;
+    var ph3 = _phEntry && _phEntry.s3 ? _phEntry.s3 : _phFallback;
+    var ph4 = _phEntry && _phEntry.s4 ? _phEntry.s4 : _phFallback;
+    var ph5 = _phEntry && _phEntry.s5 ? _phEntry.s5 : _phFallback;
     var phAll = [ph1, ph2, ph3, ph4, ph5];
     var setsDraft = (!viewedEntry && panelDateStr) ? loadSetsDraft(ex.id, panelDateStr) : null;
 
@@ -2106,6 +2145,19 @@ function buildCard(container, ex, dayId, data, phase){
     saveBtn.textContent = "Save Sets";
     var _movementName = getExerciseName(ex, _displayPhase, weekInPhase);
     saveBtn.onclick = (function(eid, did, deid, dename){ return function(){ saveWeight(eid, did, deid, dename); }; })(ex.id, dayId, ex.id, _movementName);
+    // Barbell day but did dumbbells instead: saves under the DB name, per-hand weights,
+    // and keeps the entry out of future suggestions (see isSubEntry).
+    if(_displayPhase === 'intensification' && getSubName(ex)){
+      var subLbl = document.createElement("label");
+      subLbl.style.cssText = "display:flex;align-items:center;gap:6px;margin:6px 0;font-size:12px;color:var(--muted);";
+      var subCb = document.createElement("input");
+      subCb.type = "checkbox";
+      subCb.id = "sub-" + ex.id;
+      subCb.checked = !!(viewedEntry && isSubEntry(ex, viewedEntry));
+      subLbl.appendChild(subCb);
+      subLbl.appendChild(document.createTextNode("Did " + getSubName(ex) + " instead (lbs per hand, won't affect suggestions)"));
+      wsDiv.appendChild(subLbl);
+    }
     wsDiv.appendChild(saveBtn);
 
     var savedMsg = document.createElement("div");
@@ -2252,7 +2304,7 @@ async function backfillFromSheets(panelId, targetDate){
       date:viewedDateStr,
       s1:dateRow.set1||"", s2:dateRow.set2||"",
       s3:dateRow.set3||"", s4:dateRow.set4||"",
-      s5:dateRow.set5||""
+      s5:dateRow.set5||"", exercise:dateRow.exercise||""
     };
     if(!data.history[ex.id]) data.history[ex.id] = [];
     data.history[ex.id].push(entry);
@@ -2307,6 +2359,16 @@ async function backfillFromSheets(panelId, targetDate){
 }
 
 // ── Prefetch full exercise history for today's workout ───────
+// Barbell (intensification) names for a switchesToBarbell lift, e.g. "Barbell RDL".
+function _barbellNames(ex){
+  if(!ex.switchesToBarbell) return [];
+  var names = [];
+  if(ex.nameByPhase && ex.nameByPhase.intensification) names.push(ex.nameByPhase.intensification);
+  if(ex.nameByIntensificationWeek) Object.keys(ex.nameByIntensificationWeek).forEach(function(k){
+    var n = ex.nameByIntensificationWeek[k]; if(names.indexOf(n) < 0) names.push(n);
+  });
+  return names;
+}
 async function prefetchTodayHistory(panelId){
   var sections = EXERCISES[panelId];
   if(!sections) return;
@@ -2334,6 +2396,9 @@ async function prefetchTodayHistory(panelId){
     var extraNames2 = [];
     if(ex.legacyName) extraNames2.push(ex.legacyName);
     if(ex.historyAlso) extraNames2.push(ex.historyAlso);
+    // Outside intensification, also pull the barbell sessions so accumulation/deload
+    // suggestions can be calibrated from them (see computeWeightSuggestion).
+    if(phase !== 'intensification') _barbellNames(ex).forEach(function(n){ if(n !== exName && extraNames2.indexOf(n) < 0) extraNames2.push(n); });
     if(extraNames2.length){
       var extraPs2 = extraNames2.map(function(n){
         return fetch(SHEETS_URL + "?type=history&exercise=" + encodeURIComponent(n))
@@ -2354,6 +2419,14 @@ async function prefetchTodayHistory(panelId){
   results.forEach(function(result){
     var ex = result.ex, rows = result.rows;
     if(!rows.length) return;
+    // Bench barbell names are shared by d1 and d4 (they swap by week) — keep only this day's.
+    var _bbNames = (phase !== 'intensification') ? _barbellNames(ex) : [];
+    var _panelTitle = ""; DAYS.forEach(function(d){ if(d.id === panelId) _panelTitle = d.title; });
+    var _seen = {};
+    rows = rows.filter(function(row){
+      if(_bbNames.indexOf(row.exercise) >= 0 && _panelTitle && row.day && row.day !== _panelTitle) return false;
+      var k = row.date + "|" + row.exercise; if(_seen[k]) return false; _seen[k] = true; return true;
+    });
     var entries = [];
     rows.forEach(function(row){
       var raw = String(row.date || "");
@@ -2363,8 +2436,10 @@ async function prefetchTodayHistory(panelId){
       else rd = new Date(raw);
       if(isNaN(rd.getTime())) return;
       var dateStr = rd.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"});
-      entries.push({date:dateStr, s1:row.set1||"", s2:row.set2||"", s3:row.set3||"", s4:row.set4||"", s5:row.set5||""});
+      entries.push({date:dateStr, s1:row.set1||"", s2:row.set2||"", s3:row.set3||"", s4:row.set4||"", s5:row.set5||"", exercise:row.exercise||""});
     });
+    // Rows come from several name lookups concatenated — suggestions need date order.
+    entries.sort(function(x, y){ return new Date(x.date) - new Date(y.date); });
     if(entries.length){
       data.history[ex.id] = entries;
       dataChanged = true;
@@ -2682,7 +2757,11 @@ async function saveWeight(exId, dayId, displayExId, movementName){
   var data = loadData();
   if(!data.history) data.history = {};
   if(!data.history[exId]) data.history[exId] = [];
-  data.history[exId].push({date:dateStr, dayLabel:dayTitle, movement:displayExId, movementName:movementName||displayExId, s1:s1, s2:s2, s3:s3, s4:s4, s5:s5});
+  var _subEl = document.getElementById("sub-" + exId);
+  var _subName = (_subEl && _subEl.checked) ? getSubName(findExercise(displayExId)) : null;
+  var _newEntry = {date:dateStr, dayLabel:dayTitle, movement:displayExId, movementName:movementName||displayExId, s1:s1, s2:s2, s3:s3, s4:s4, s5:s5};
+  if(_subName){ _newEntry.sub = true; _newEntry.exercise = _subName; }
+  data.history[exId].push(_newEntry);
   var hist = data.history[exId];
   if(hist.length >= 2 && hist[hist.length-2].date === dateStr){
     hist.splice(hist.length-2, 1);
@@ -2738,7 +2817,7 @@ async function saveWeight(exId, dayId, displayExId, movementName){
   }
 
   var allSetVals = [s1,s2,s3,s4,s5].map(parseFloat).filter(function(v){ return !isNaN(v) && v > 0; });
-  if(allSetVals.length > 0 && card){
+  if(allSetVals.length > 0 && card && !_subName){
     var newMax = Math.max.apply(null, allSetVals);
     var existingBadge = card.querySelector('.pr-badge');
     if(existingBadge) existingBadge.remove();
@@ -2772,7 +2851,7 @@ async function saveWeight(exId, dayId, displayExId, movementName){
   }, 400);
 
   // Post to Sheets with pending queue for reliability
-  var exName = getExName(displayExId, now);
+  var exName = _subName || getExName(displayExId, now);
   var params = "type=exercise&date=" + encodeURIComponent(dateStr) + "&day=" + encodeURIComponent(dayTitle) + "&exercise=" + encodeURIComponent(exName) + "&set1=" + encodeURIComponent(s1) + "&set2=" + encodeURIComponent(s2) + "&set3=" + encodeURIComponent(s3) + "&set4=" + encodeURIComponent(s4) + "&set5=" + encodeURIComponent(s5);
   if(await sheetsWrite(params)) showToast("Saved to Sheets");
   else showToast("Not synced yet — saved on phone, will retry", "var(--accent2)");

@@ -320,6 +320,7 @@ var PHASES = {
 };
 
 // 1-based week numbers from PROGRAM_START. end:999 = open-ended.
+// excluded:true marks a week that doesn't count toward the phase (header shows "Not counted").
 // Optional phaseWeekStart/phaseWeekTotal let a block's "week X of Y" label
 // run independently of its start/end range — used below so the sick week
 // (Aug 17) can be excluded from the accumulation count without shifting it.
@@ -337,9 +338,11 @@ var SCHEDULE_WEEKS = [
   { start:27, end:27,  phase:'accumulation'     },  // sick/back-off week (Oct 12-18) — excluded from the intensification count, see banner
   { start:28, end:32,  phase:'intensification', phaseWeekStart:27, phaseWeekTotal:6 },  // phase weeks 2-6 (Oct 19 – Nov 22)
   { start:33, end:33,  phase:'deload'           },  // Nov 23-29 (Thanksgiving — Mon-Wed only)
-  { start:34, end:34,  phase:'accumulation', phaseWeekTotal:null },  // phase week 1 (Nov 30 – Dec 6)
-  { start:35, end:35,  phase:'accumulation', phaseWeekTotal:null },  // work trip (Dec 7-13) — week off, excluded from the accumulation count, see banner
-  { start:36, end:999, phase:'accumulation', phaseWeekStart:35 }   // phase week 2+ (Dec 14 onward) — open-ended; extend/close off same as this block was
+  { start:34, end:34,  phase:'accumulation', phaseWeekTotal:null, excluded:true },  // short sick week (Nov 30 – Dec 6: Push/Pull/Legs only) — excluded from the accumulation count, see banner
+  { start:35, end:35,  phase:'accumulation', phaseWeekTotal:null, excluded:true },  // work trip (Dec 7-13) — week off, excluded from the accumulation count, see banner
+  { start:36, end:37,  phase:'accumulation', phaseWeekStart:36, phaseWeekTotal:null },  // phase weeks 1-2 (Dec 14-27)
+  { start:38, end:38,  phase:'accumulation', phaseWeekTotal:null, excluded:true },  // holiday break (Dec 28 – Jan 3) — no gym, excluded from the accumulation count, see banner
+  { start:39, end:999, phase:'accumulation', phaseWeekStart:37 }   // phase week 3+ (Jan 4 onward) — open-ended; extend/close off same as this block was
 ];
 
 // Dates that override normal training with rest (YYYY-MM-DD)
@@ -376,7 +379,13 @@ var EXCEPTION_DATES = {
   '2026-12-08': { rest:true, note:'Work trip — week off.' },
   '2026-12-09': { rest:true, note:'Work trip — week off.' },
   '2026-12-10': { rest:true, note:'Work trip — week off.' },
-  '2026-12-11': { rest:true, note:'Work trip — week off.' }
+  '2026-12-11': { rest:true, note:'Work trip — week off.' },
+  '2026-12-25': { rest:true, note:'Christmas — holiday break through Jan 3. Arms skipped this week.' },
+  '2026-12-28': { rest:true, note:'Holiday break — no gym. Back Monday Jan 4.' },
+  '2026-12-29': { rest:true, note:'Holiday break — no gym. Back Monday Jan 4.' },
+  '2026-12-30': { rest:true, note:'Holiday break — no gym. Back Monday Jan 4.' },
+  '2026-12-31': { rest:true, note:'Holiday break — no gym. Back Monday Jan 4.' },
+  '2027-01-01': { rest:true, note:'New Year\u2019s Day — holiday break. Back Monday Jan 4.' }
 };
 
 // Keyed by the Monday of that calendar week (YYYY-MM-DD)
@@ -395,9 +404,12 @@ var WEEK_BANNERS = {
   '2026-10-12': 'Back-off week \u2014 sick Mon/Tue. Push Wed \xb7 Pull Thu \xb7 Legs Fri \xb7 Upper + Arms skipped. Accumulation loads and dumbbell versions this week (3 \xd7 10-12 compounds, 3 \xd7 12-15 isolation): go 10\u201315% under the suggested weights and stop 2\u20133 reps short of failure. Week excluded from the intensification count \u2014 heavy work resumes Oct 19 (week 2 of 6), deload now Nov 23.',
   '2026-10-19': 'Thu: light day \u2014 poor sleep, low readiness. Short cardio + core, nothing heavy; log it under Activity. Upper moves to Friday. Arms skipped this week. Still counts as intensification week 2 of 6.',
   '2026-11-23': 'Deload week, cut short for Thanksgiving. Push Mon \xb7 Pull Tue \xb7 Legs Wed \xb7 Thu/Fri off \u2014 Upper + Arms skipped. Keep it light: deload loads, nothing to failure. Accumulation starts Nov 30.',
-  '2026-11-30': 'Accumulation week 1 \u2014 sick Tue/Wed. Push Mon \xb7 Pull Thu \xb7 Legs Fri \xb7 Upper + Arms skipped. Coming off being sick, start at or a little under the suggested weights. Next week (Dec 7) is off for the work trip and doesn\u2019t count toward the phase.',
-  '2026-12-07': 'Work trip \u2014 week off, no sessions scheduled. Excluded from the accumulation count; picks back up Dec 14 as week 2.',
-  '2026-12-14': 'Back from the work trip \u2014 accumulation week 2. After a week off, start the first session or two a little under the suggested weights and build back up.'
+  '2026-11-30': 'Short week \u2014 sick Tue/Wed. Push Mon \xb7 Pull Thu \xb7 Legs Fri \xb7 Upper + Arms skipped. Coming off being sick, start at or a little under the suggested weights. Excluded from the accumulation count, as is next week (Dec 7, work trip) \u2014 accumulation week 1 starts Dec 14.',
+  '2026-12-07': 'Work trip \u2014 week off, no sessions scheduled. Excluded from the accumulation count; accumulation week 1 starts Dec 14.',
+  '2026-12-14': 'Back from the work trip \u2014 accumulation week 1. After a week off, start the first session or two a little under the suggested weights and build back up.',
+  '2026-12-21': 'Accumulation week 2 \u2014 Christmas week. Mon\u2013Thu as normal; Fri Dec 25 off, Arms skipped. Holiday break runs Dec 25 \u2013 Jan 3; back Monday Jan 4.',
+  '2026-12-28': 'Holiday break \u2014 no gym this week. Excluded from the accumulation count; picks back up Jan 4 as week 3.',
+  '2027-01-04': 'Back from the holiday break \u2014 accumulation week 3. After 10 days off, start the first session or two a little under the suggested weights and build back up.'
 };
 
 // Maps JS day-of-week (1=Mon...5=Fri) to workout panel ID
@@ -494,6 +506,7 @@ function getProgramState(date){
   return {
     preProgram:false, weekNum:weekNum, phase:phaseKey, displayPhase:displayPhaseKey,
     phaseName:PHASES[phaseKey].name, weekInPhase:weekInPhase, phaseLength:phaseLength,
+    excluded:!!phaseBlock.excluded,  // week doesn't count toward the phase (sick/trip/holiday) — header says so instead of a week number
     isRest:isRest, restNote:restNote, banner:banner, isDeload:phaseKey==='deload',
     repScheme:repScheme, dayOfWeek:dow, isOptional:dow===5,
     panelId:panelId,
@@ -3653,7 +3666,9 @@ function renderPhaseHeader(state){
   dayDiv.textContent = state.dayName + ' \u2014 ' + state.workoutType;
   el.appendChild(dayDiv);
 
-  var wkLabel = state.phaseLength
+  var wkLabel = state.excluded
+    ? state.phaseName + ' \xb7 Not counted this week'
+    : state.phaseLength
     ? state.phaseName + ' \xb7 Week ' + state.weekInPhase + ' of ' + state.phaseLength
     : state.phaseName + ' \xb7 Week ' + state.weekInPhase;
   var infoDiv = document.createElement('div');
